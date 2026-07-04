@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lab05 — Simulació Bus Bunching</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg:      #0f1117; --surface: #1a1d27; --surface2: #222638;
+  --accent:  #5b8ef0; --accent2: #f06b5b; --accent3:  #5bf09a; --accent4: #f0d45b;
+  --text:    #e2e8f0; --muted:   #8892a4;  --border:   #2d3348;
+  --r: 10px;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: var(--bg); color: var(--text);
+  display: grid;
+  grid-template-rows: 52px 1fr;
+  grid-template-columns: 272px 1fr;
+}
+
+/* ── Header ── */
+header {
+  grid-column: 1 / -1;
+  display: flex; align-items: center; gap: 14px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+header .logo { font-size: 1.4rem; }
+header h1   { font-size: 1rem; font-weight: 700; }
+header p    { font-size: 0.78rem; color: var(--muted); }
+.status-pill {
+  margin-left: auto; display: flex; align-items: center; gap: 7px;
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 20px; padding: 4px 12px; font-size: 0.78rem; color: var(--muted);
+}
+.dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent3);
+  box-shadow: 0 0 6px var(--accent3);
+}
+.dot.off { background: var(--accent2); box-shadow: 0 0 6px var(--accent2); }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+.dot.on { animation: pulse 2s infinite; }
+
+/* ── Sidebar ── */
+.sidebar {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  padding: 16px 14px;
+  overflow-y: auto;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.sidebar h2 {
+  font-size: 0.7rem; font-weight: 700; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .08em;
+}
+.ctrl-group {
+  background: var(--surface2); border-radius: var(--r);
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+}
+
+label.ctrl-label {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 0.82rem; color: var(--muted);
+}
+label.ctrl-label span.val {
+  font-size: 0.88rem; font-weight: 700; color: var(--text);
+}
+input[type=range] {
+  width: 100%; height: 4px; accent-color: var(--accent);
+  background: var(--border); border-radius: 2px; cursor: pointer;
+}
+select {
+  width: 100%; background: var(--bg); border: 1px solid var(--border);
+  color: var(--text); border-radius: 6px; padding: 6px 8px;
+  font-size: 0.84rem; cursor: pointer;
+}
+
+/* Checkboxes */
+.check-row {
+  display: flex; align-items: center; gap: 9px; font-size: 0.84rem; cursor: pointer;
+}
+.check-row input[type=checkbox] { accent-color: var(--accent); width: 14px; height: 14px; }
+
+/* Holding gap conditional */
+#holding-gap-wrap { display: none; }
+#holding-gap-wrap.show { display: block; }
+
+/* Buttons */
+.btn {
+  width: 100%; padding: 10px; border-radius: 8px;
+  font-size: 0.88rem; font-weight: 700; cursor: pointer;
+  border: none; transition: opacity .15s, transform .1s;
+}
+.btn:active { transform: scale(.97); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+.btn-danger { background: transparent; color: var(--accent2); border: 1px solid var(--accent2); font-size: 0.8rem; padding: 7px; }
+.btn-primary:hover:not(:disabled) { opacity: .85; }
+.btn-secondary:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+
+/* Progress bar */
+#progress-wrap { display: none; }
+#progress-wrap.show { display: block; }
+.progress-bar-bg {
+  height: 6px; background: var(--border); border-radius: 3px; overflow: hidden;
+}
+.progress-bar-fill {
+  height: 100%; background: var(--accent); border-radius: 3px;
+  transition: width .3s ease; width: 0%;
+}
+.progress-label { font-size: 0.75rem; color: var(--muted); margin-top: 4px; text-align: center; }
+
+/* ── Main content ── */
+.main {
+  overflow-y: auto; padding: 16px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+
+/* ── Server offline banner ── */
+#offline-banner {
+  display: none;
+  background: #2a1a1a; border: 1px solid var(--accent2);
+  border-radius: var(--r); padding: 14px 18px;
+  font-size: 0.88rem; color: var(--accent2);
+}
+#offline-banner code {
+  background: var(--surface2); padding: 2px 7px; border-radius: 4px;
+  font-size: 0.84rem; color: var(--text);
+}
+
+/* ── KPI cards ── */
+.kpi-row {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+}
+.kpi {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 14px 16px;
+  transition: border-color .3s;
+}
+.kpi.updated { animation: flash .5s ease; }
+@keyframes flash { 0%{border-color: var(--accent)} 100%{border-color: var(--border)} }
+.kpi .lbl { font-size: 0.72rem; color: var(--muted); margin-bottom: 6px; }
+.kpi .val { font-size: 1.7rem; font-weight: 800; line-height: 1; }
+.kpi .delta { font-size: 0.75rem; margin-top: 5px; min-height: 1em; }
+.kpi.a1 { border-left: 3px solid var(--accent);  }
+.kpi.a2 { border-left: 3px solid var(--accent2); }
+.kpi.a3 { border-left: 3px solid var(--accent3); }
+.kpi.a4 { border-left: 3px solid var(--accent4); }
+
+/* ── Charts ── */
+.charts-row {
+  display: grid; grid-template-columns: 2fr 1fr; gap: 14px;
+}
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 16px;
+}
+.card h3 { font-size: 0.85rem; font-weight: 700; margin-bottom: 2px; }
+.card .sub { font-size: 0.72rem; color: var(--muted); margin-bottom: 12px; }
+.chart-wrap { position: relative; height: 220px; }
+
+/* All-scenarios section */
+#escenaris-section { display: none; }
+#escenaris-section.show { display: block; }
+#escenaris-section .chart-wrap { height: 300px; }
+
+/* ── History table ── */
+.table-wrap {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 14px; overflow-x: auto;
+}
+.table-wrap h3 { font-size: 0.85rem; font-weight: 700; margin-bottom: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+th {
+  background: var(--surface2); padding: 7px 10px; text-align: left;
+  color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+td { padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+tr.latest td { background: rgba(91,142,240,.07); }
+tr:hover td { background: var(--surface2); }
+.tag {
+  display: inline-block; padding: 1px 7px; border-radius: 8px;
+  font-size: 0.72rem; font-weight: 700;
+}
+.tag.g { background: rgba(91,240,154,.15); color: var(--accent3); }
+.tag.y { background: rgba(240,212,91,.15); color: var(--accent4); }
+.tag.r { background: rgba(240,107,91,.15); color: var(--accent2); }
+
+/* Empty state */
+.empty {
+  text-align: center; padding: 40px; color: var(--muted); font-size: 0.88rem;
+}
+.empty .icon { font-size: 2.5rem; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+
+<!-- ── Header ── -->
+<header>
+  <div class="logo">🚌</div>
+  <div>
+    <h1>Lab05 — Simulació Bus Bunching</h1>
+    <p>Indústria 4.0 · UPC Simulació</p>
+  </div>
+  <div class="status-pill">
+    <span class="dot off" id="status-dot"></span>
+    <span id="status-text">Connectant…</span>
+  </div>
+</header>
+
+<!-- ── Sidebar (controls) ── -->
+<aside class="sidebar">
+  <h2>Paràmetres del model</h2>
+
+  <!-- Freqüència -->
+  <div class="ctrl-group">
+    <label class="ctrl-label">
+      Nombre d'autobusos
+      <span class="val" id="val-buses">8</span>
+    </label>
+    <input type="range" id="sl-buses" min="2" max="12" step="1" value="8"
+           oninput="document.getElementById('val-buses').textContent=this.value">
+
+    <label class="ctrl-label">
+      Temps embarcament
+    </label>
+    <select id="sel-board">
+      <option value="rapid">Ràpid (0.3–0.7 min/pax)</option>
+      <option value="mig">Mig   (0.5–1.0 min/pax)</option>
+      <option value="lent">Lent  (0.8–1.2 min/pax)</option>
+    </select>
+  </div>
+
+  <!-- Regulació -->
+  <div class="ctrl-group">
+    <label class="check-row">
+      <input type="checkbox" id="chk-holding"
+             onchange="document.getElementById('holding-gap-wrap').classList.toggle('show',this.checked)">
+      Holding (retenció a terminal)
+    </label>
+
+    <div id="holding-gap-wrap">
+      <label class="ctrl-label" style="margin-top:6px">
+        Holding gap (min)
+        <span class="val" id="val-gap">25</span>
+      </label>
+      <input type="range" id="sl-gap" min="10" max="45" step="5" value="25"
+             oninput="document.getElementById('val-gap').textContent=this.value">
+    </div>
+
+    <label class="check-row">
+      <input type="checkbox" id="chk-leap">
+      Leapfrogging (avançament)
+    </label>
+  </div>
+
+  <!-- Demanda i capacitat -->
+  <div class="ctrl-group">
+    <label class="check-row">
+      <input type="checkbox" id="chk-vardem">
+      Demanda variable (hores punta)
+    </label>
+    <label class="check-row">
+      <input type="checkbox" id="chk-fincap">
+      Capacitat finita (50 pax/bus)
+    </label>
+  </div>
+
+  <!-- Rèpliques -->
+  <div class="ctrl-group">
+    <label class="ctrl-label">
+      Rèpliques
+      <span class="val" id="val-runs">10</span>
+    </label>
+    <input type="range" id="sl-runs" min="5" max="30" step="5" value="10"
+           oninput="document.getElementById('val-runs').textContent=this.value">
+  </div>
+
+  <!-- Botons -->
+  <button class="btn btn-primary" id="btn-sim" onclick="simular()">
+    ▶ Simular
+  </button>
+  <button class="btn btn-secondary" id="btn-esc" onclick="runEscenaris()">
+    ⚡ Tots els escenaris (15)
+  </button>
+
+  <!-- Progress bar per a "Tots els escenaris" -->
+  <div id="progress-wrap">
+    <div class="progress-bar-bg">
+      <div class="progress-bar-fill" id="progress-fill"></div>
+    </div>
+    <div class="progress-label" id="progress-label">Executant…</div>
+  </div>
+
+  <button class="btn btn-danger" onclick="clearHistorial()">
+    🗑 Netejar historial
+  </button>
+</aside>
+
+<!-- ── Main content ── -->
+<main class="main">
+
+  <!-- Offline banner -->
+  <div id="offline-banner">
+    ⚠️ Servidor no disponible. Obre un terminal i executa:<br><br>
+    <code>python lab05_servidor.py</code><br><br>
+    Després recarrega aquesta pàgina.
+  </div>
+
+  <!-- KPIs -->
+  <div class="kpi-row">
+    <div class="kpi a1">
+      <div class="lbl">⏱ Espera mitjana</div>
+      <div class="val" id="kpi-wait">—</div>
+      <div class="delta" id="delta-wait"></div>
+    </div>
+    <div class="kpi a2">
+      <div class="lbl">📊 CV Bunching (σ/μ)</div>
+      <div class="val" id="kpi-cv">—</div>
+      <div class="delta" id="delta-cv"></div>
+    </div>
+    <div class="kpi a3">
+      <div class="lbl">🕐 Headway mitjà</div>
+      <div class="val" id="kpi-hw">—</div>
+      <div class="delta" id="delta-hw"></div>
+    </div>
+    <div class="kpi a4">
+      <div class="lbl">🚫 Rebutjats (mitjana)</div>
+      <div class="val" id="kpi-rej">—</div>
+      <div class="delta" id="delta-rej"></div>
+    </div>
+  </div>
+
+  <!-- Charts row -->
+  <div class="charts-row">
+    <div class="card">
+      <h3>Evolució de la sessió</h3>
+      <div class="sub">Cada punt = una simulació · Mou el ratolí per veure els paràmetres</div>
+      <div class="chart-wrap"><canvas id="chart-hist"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>Espera vs Bunching</h3>
+      <div class="sub">Ideal: baix esquerra · Mida = N_BUSES</div>
+      <div class="chart-wrap"><canvas id="chart-scatter"></canvas></div>
+    </div>
+  </div>
+
+  <!-- All-scenarios section (hidden until clicked) -->
+  <div id="escenaris-section" class="card">
+    <h3>Tots els escenaris predefinits</h3>
+    <div class="sub" id="escenaris-sub">CV Bunching per escenari — menor = menys agrupament</div>
+    <div class="chart-wrap"><canvas id="chart-esc"></canvas></div>
+  </div>
+
+  <!-- History table -->
+  <div class="table-wrap">
+    <h3>Historial de simulacions</h3>
+    <div id="table-container">
+      <div class="empty">
+        <div class="icon">🚌</div>
+        <div>Ajusta els paràmetres i clica <strong>Simular</strong> per començar.</div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  ESTAT GLOBAL
+// ═══════════════════════════════════════════════════════════
+let historial = [];
+let charts = {};
+
+const COLORS = [
+  '#5b8ef0','#f06b5b','#5bf09a','#f0d45b',
+  '#c45bf0','#5bf0e0','#f09a5b','#8ef05b',
+];
+const BOARD_LABELS = { rapid: 'Ràpid', mig: 'Mig', lent: 'Lent' };
+
+// ═══════════════════════════════════════════════════════════
+//  STATUS DEL SERVIDOR
+// ═══════════════════════════════════════════════════════════
+function setStatus(online) {
+  const dot  = document.getElementById('status-dot');
+  const txt  = document.getElementById('status-text');
+  const ban  = document.getElementById('offline-banner');
+  dot.className = 'dot ' + (online ? 'on' : 'off');
+  txt.textContent = online ? 'Servidor connectat' : 'Servidor desconnectat';
+  ban.style.display = online ? 'none' : 'block';
+}
+
+async function checkStatus() {
+  try {
+    await fetch('/historial');
+    setStatus(true);
+    return true;
+  } catch { setStatus(false); return false; }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  RECOLLIDA DE PARÀMETRES
+// ═══════════════════════════════════════════════════════════
+function getParams() {
+  return {
+    n_buses:         parseInt(document.getElementById('sl-buses').value),
+    board_time:      document.getElementById('sel-board').value,
+    holding_gap:     parseInt(document.getElementById('sl-gap').value),
+    holding:         document.getElementById('chk-holding').checked,
+    leapfrog:        document.getElementById('chk-leap').checked,
+    variable_demand: document.getElementById('chk-vardem').checked,
+    finite_capacity: document.getElementById('chk-fincap').checked,
+    n_runs:          parseInt(document.getElementById('sl-runs').value),
+  };
+}
+
+// ═══════════════════════════════════════════════════════════
+//  SIMULAR (una configuració)
+// ═══════════════════════════════════════════════════════════
+async function simular() {
+  const btn = document.getElementById('btn-sim');
+  btn.disabled = true;
+  btn.textContent = '⏳ Simulant…';
+
+  try {
+    const res  = await fetch('/simular', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(getParams()),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Error desconegut');
+
+    historial = data.historial;
+    updateKPIs(data.entry);
+    updateHistorialChart();
+    updateScatterChart();
+    renderTable();
+    setStatus(true);
+  } catch (e) {
+    setStatus(false);
+    alert('Error: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '▶ Simular';
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  TOTS ELS ESCENARIS
+// ═══════════════════════════════════════════════════════════
+async function runEscenaris() {
+  const btn = document.getElementById('btn-esc');
+  const pw  = document.getElementById('progress-wrap');
+  const pf  = document.getElementById('progress-fill');
+  const pl  = document.getElementById('progress-label');
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Executant…';
+  pw.classList.add('show');
+  pf.style.width = '5%';
+  pl.textContent = 'Inicialitzant…';
+
+  // Animació de progrés simulada (el fetch és síncron, ~2s total)
+  let pct = 5;
+  const timer = setInterval(() => {
+    pct = Math.min(pct + 6, 90);
+    pf.style.width = pct + '%';
+    pl.textContent = `Executant escenaris… (${Math.round(pct)}%)`;
+  }, 120);
+
+  try {
+    const res  = await fetch('/escenaris', { method: 'POST' });
+    clearInterval(timer);
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error);
+
+    pf.style.width = '100%';
+    pl.textContent = `${data.results.length} escenaris completats ✓`;
+    setTimeout(() => pw.classList.remove('show'), 1800);
+
+    updateEscenarisChart(data.results);
+    setStatus(true);
+  } catch (e) {
+    clearInterval(timer);
+    pw.classList.remove('show');
+    setStatus(false);
+    alert('Error: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '⚡ Tots els escenaris (15)';
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  NETEJAR HISTORIAL
+// ═══════════════════════════════════════════════════════════
+async function clearHistorial() {
+  if (!confirm('Netejar tot l\'historial de la sessió?')) return;
+  try {
+    await fetch('/historial', { method: 'DELETE' });
+    historial = [];
+    updateHistorialChart();
+    updateScatterChart();
+    renderTable();
+    resetKPIs();
+  } catch (e) { setStatus(false); }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  KPI CARDS
+// ═══════════════════════════════════════════════════════════
+function resetKPIs() {
+  ['wait','cv','hw','rej'].forEach(k => {
+    document.getElementById('kpi-' + k).textContent = '—';
+    document.getElementById('delta-' + k).innerHTML = '';
+  });
+}
+
+function delta(curr, prev, lowerBetter = true) {
+  if (prev == null || prev === 0) return '';
+  const diff = curr - prev;
+  const pct  = (diff / Math.abs(prev) * 100).toFixed(1);
+  const better = lowerBetter ? diff < 0 : diff > 0;
+  const arrow  = diff < 0 ? '↓' : '↑';
+  const color  = better ? 'var(--accent3)' : 'var(--accent2)';
+  return `<span style="color:${color}">${arrow} ${Math.abs(pct)}%</span> vs anterior`;
+}
+
+function updateKPIs(entry) {
+  const prev = historial.length >= 2 ? historial[historial.length - 2] : null;
+
+  document.getElementById('kpi-wait').textContent = entry.avg_wait_min.toFixed(1) + ' min';
+  document.getElementById('kpi-cv').textContent   = entry.cv_bunching.toFixed(3);
+  document.getElementById('kpi-hw').textContent   = entry.avg_headway_min.toFixed(1) + ' min';
+  document.getElementById('kpi-rej').textContent  = entry.avg_rejected.toFixed(0);
+
+  document.getElementById('delta-wait').innerHTML = prev ? delta(entry.avg_wait_min, prev.avg_wait_min) : 'Primera simulació';
+  document.getElementById('delta-cv').innerHTML   = prev ? delta(entry.cv_bunching,  prev.cv_bunching)  : '';
+  document.getElementById('delta-hw').innerHTML   = prev ? delta(entry.avg_headway_min, prev.avg_headway_min) : '';
+  document.getElementById('delta-rej').innerHTML  = prev ? delta(entry.avg_rejected, prev.avg_rejected) : '';
+
+  // Flash animation
+  ['a1','a2','a3','a4'].forEach((cls, i) => {
+    const card = document.querySelector('.kpi.' + cls);
+    card.classList.remove('updated');
+    void card.offsetWidth;
+    card.classList.add('updated');
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CHART 1 — HISTORIAL (line, dual axis)
+// ═══════════════════════════════════════════════════════════
+function initHistorialChart() {
+  const ctx = document.getElementById('chart-hist').getContext('2d');
+  charts.hist = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: 'Espera (min)',
+          data: [], yAxisID: 'y1',
+          borderColor: COLORS[0], backgroundColor: COLORS[0] + '33',
+          tension: 0.35, fill: true,
+          pointRadius: 5, pointHoverRadius: 8,
+        },
+        {
+          label: 'CV Bunching',
+          data: [], yAxisID: 'y2',
+          borderColor: COLORS[1], backgroundColor: 'transparent',
+          tension: 0.35, fill: false,
+          pointRadius: 5, pointHoverRadius: 8,
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { labels: { color: '#8892a4', font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            title: items => `Simulació #${items[0].label}`,
+            afterBody: items => {
+              const i = items[0].dataIndex;
+              if (i >= historial.length) return [];
+              const e = historial[i];
+              return [
+                `N_BUSES: ${e.n_buses}`,
+                `Embarcament: ${BOARD_LABELS[e.board_time]}`,
+                `Holding: ${e.holding ? 'Sí':'No'} · Leapfrog: ${e.leapfrog ? 'Sí':'No'}`,
+                `Dem. variable: ${e.var_demand ? 'Sí':'No'} · Cap. finita: ${e.fin_cap ? 'Sí':'No'}`,
+              ];
+            }
+          }
+        }
+      },
+      scales: {
+        x:  { ticks: { color: '#8892a4' }, grid: { color: '#2d3348' } },
+        y1: { position: 'left',
+              title: { display: true, text: 'Espera (min)', color: COLORS[0] },
+              ticks: { color: COLORS[0] }, grid: { color: '#2d3348' } },
+        y2: { position: 'right',
+              title: { display: true, text: 'CV Bunching', color: COLORS[1] },
+              ticks: { color: COLORS[1] }, grid: { display: false } },
+      }
+    }
+  });
+}
+
+function updateHistorialChart() {
+  const c = charts.hist;
+  c.data.labels                = historial.map(e => e.id);
+  c.data.datasets[0].data      = historial.map(e => e.avg_wait_min);
+  c.data.datasets[1].data      = historial.map(e => e.cv_bunching);
+  c.update();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CHART 2 — SCATTER (wait vs CV, bubble amb mida = n_buses)
+// ═══════════════════════════════════════════════════════════
+function initScatterChart() {
+  const ctx = document.getElementById('chart-scatter').getContext('2d');
+  charts.scatter = new Chart(ctx, {
+    type: 'bubble',
+    data: { datasets: [{ label: 'Simulacions', data: [], backgroundColor: COLORS[0] + 'bb' }] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => {
+              const d = ctx.raw;
+              return `#${d.id} | Espera=${d.x.toFixed(1)}min CV=${d.y.toFixed(3)} N_BUSES=${d.n}`;
+            }
+          }
+        }
+      },
+      scales: {
+        x: { title: { display: true, text: 'Espera (min)', color: '#8892a4' },
+             ticks: { color: '#8892a4' }, grid: { color: '#2d3348' } },
+        y: { title: { display: true, text: 'CV Bunching ↓ millor', color: '#8892a4' },
+             ticks: { color: '#8892a4' }, grid: { color: '#2d3348' } },
+      }
+    }
+  });
+}
+
+function updateScatterChart() {
+  charts.scatter.data.datasets[0].data = historial.map(e => ({
+    x: e.avg_wait_min,
+    y: e.cv_bunching,
+    r: Math.max(5, e.n_buses / 1.5),
+    id: e.id, n: e.n_buses,
+  }));
+  charts.scatter.data.datasets[0].backgroundColor =
+    historial.map((_, i) => COLORS[i % COLORS.length] + 'bb');
+  charts.scatter.update();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CHART 3 — ESCENARIS PREDEFINITS (horitzontal bars)
+// ═══════════════════════════════════════════════════════════
+function updateEscenarisChart(results) {
+  const section = document.getElementById('escenaris-section');
+  section.classList.add('show');
+
+  const grups   = [...new Set(results.map(r => r.grup))];
+  const colMap  = {};
+  grups.forEach((g, i) => { colMap[g] = COLORS[i % COLORS.length]; });
+
+  const ctx = document.getElementById('chart-esc').getContext('2d');
+  if (charts.esc) charts.esc.destroy();
+  charts.esc = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: results.map(r => r.escenari),
+      datasets: [
+        {
+          label: 'CV Bunching (σ/μ)',
+          data: results.map(r => r.cv_bunching),
+          backgroundColor: results.map(r => colMap[r.grup] + 'cc'),
+          borderColor:     results.map(r => colMap[r.grup]),
+          borderWidth: 1.5, borderRadius: 4,
+          yAxisID: 'y1',
+        },
+        {
+          label: 'Espera (min)',
+          data: results.map(r => r.avg_wait_min),
+          backgroundColor: 'transparent',
+          borderColor: '#ffffff44',
+          borderWidth: 1.5,
+          type: 'line',
+          tension: 0.3,
+          yAxisID: 'y2',
+          pointRadius: 4,
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: '#8892a4', font: { size: 11 } } },
+        tooltip: { callbacks: {
+          afterLabel: ctx => {
+            const r = results[ctx.dataIndex];
+            return `Grup: ${r.grup} | N_BUSES: ${r.N_BUSES} | Hold: ${r.holding ? 'Sí':'No'} Leap: ${r.leapfrog ? 'Sí':'No'}`;
+          }
+        }}
+      },
+      scales: {
+        x:  { ticks: { color: '#8892a4', maxRotation: 35, font: { size: 10 } },
+              grid: { color: '#2d3348' } },
+        y1: { position: 'left',
+              title: { display: true, text: 'CV Bunching', color: '#8892a4' },
+              ticks: { color: '#8892a4' }, grid: { color: '#2d3348' } },
+        y2: { position: 'right',
+              title: { display: true, text: 'Espera (min)', color: '#ffffff66' },
+              ticks: { color: '#ffffff66' }, grid: { display: false } },
+      }
+    }
+  });
+
+  // Llegenda de grups a sota del títol
+  const sub = document.getElementById('escenaris-sub');
+  sub.innerHTML = grups.map(g =>
+    `<span style="color:${colMap[g]}">■</span> ${g}`
+  ).join(' &nbsp; ');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  TAULA HISTORIAL
+// ═══════════════════════════════════════════════════════════
+function cvTag(cv) {
+  const cvs = historial.map(e => e.cv_bunching);
+  const min = Math.min(...cvs), max = Math.max(...cvs);
+  const range = max - min || 1;
+  if (cv <= min + range * 0.33) return `<span class="tag g">${cv.toFixed(3)}</span>`;
+  if (cv <= min + range * 0.66) return `<span class="tag y">${cv.toFixed(3)}</span>`;
+  return `<span class="tag r">${cv.toFixed(3)}</span>`;
+}
+
+function renderTable() {
+  const cont = document.getElementById('table-container');
+  if (!historial.length) {
+    cont.innerHTML = `<div class="empty"><div class="icon">🚌</div>
+      <div>Ajusta els paràmetres i clica <strong>Simular</strong> per començar.</div></div>`;
+    return;
+  }
+
+  const rows = [...historial].reverse().map((e, i) =>
+    `<tr class="${i === 0 ? 'latest' : ''}">
+      <td>#${e.id}</td>
+      <td>${e.timestamp}</td>
+      <td>${e.n_buses}</td>
+      <td>${BOARD_LABELS[e.board_time]}</td>
+      <td>${e.holding ? '✅' : '—'}</td>
+      <td>${e.leapfrog ? '✅' : '—'}</td>
+      <td>${e.var_demand ? '✅' : '—'}</td>
+      <td>${e.fin_cap ? '✅' : '—'}</td>
+      <td>${e.avg_wait_min.toFixed(2)}</td>
+      <td>${cvTag(e.cv_bunching)}</td>
+      <td>${e.avg_headway_min.toFixed(2)}</td>
+      <td>${e.avg_rejected.toFixed(0)}</td>
+    </tr>`
+  ).join('');
+
+  cont.innerHTML = `
+    <table>
+      <thead><tr>
+        <th>#</th><th>Hora</th><th>Busos</th><th>Emb.</th>
+        <th>Hold</th><th>Leap</th><th>VarDem</th><th>CapFin</th>
+        <th>Espera(min)</th><th>CV Bunching</th><th>Headway(min)</th><th>Rebutjats</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  INICIALITZACIÓ
+// ═══════════════════════════════════════════════════════════
+async function init() {
+  initHistorialChart();
+  initScatterChart();
+
+  const online = await checkStatus();
+  if (online) {
+    // Carrega historial existent (si el servidor ja tenia dades)
+    try {
+      const data = await fetch('/historial').then(r => r.json());
+      historial = data;
+      if (historial.length) {
+        updateHistorialChart();
+        updateScatterChart();
+        renderTable();
+        updateKPIs(historial[historial.length - 1]);
+      } else {
+        renderTable();
+      }
+    } catch {}
+  } else {
+    renderTable();
+  }
+}
+
+init();
+</script>
+</body>
+</html>
